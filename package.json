@@ -1,6 +1,6 @@
 {
   "name": "@rendomnet/apiservice",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "description": "A robust TypeScript API service framework for making authenticated API calls",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -30,7 +30,9 @@
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "prepare": "pnpm run clean && pnpm run type-check && pnpm run build",
-    "package": "pnpm publish"
+    "package": "pnpm publish",
+    "yalc-publish": "pnpm build && yalc publish",
+    "yalc-push": "pnpm build && yalc push"
   },
   "keywords": [
     "api",
@@ -67,7 +69,8 @@
     "rimraf": "^3.0.2",
     "ts-jest": "^29.1.1",
     "tsup": "^8.5.1",
-    "typescript": "^4.7.4"
+    "typescript": "^4.7.4",
+    "yalc": "1.0.0-pre.53"
   },
   "publishConfig": {
     "access": "public"

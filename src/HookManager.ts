@@ -1,4 +1,4 @@
-import { HookSettings, StatusCode } from './types';
+import { HookSettings, StatusCode, HookErrorType } from './types';
 
 /**
  * Manages hooks for different status codes and their processing
@@ -57,7 +57,8 @@ export class HookManager {
       console.error(`Hook handler failed for status ${status}:`, hookError);
       
       if (hook.onHandlerError) {
-        await hook.onHandlerError(accountId, hookError);
+        const type = this.determineErrorType(hookError);
+        await hook.onHandlerError(accountId, hookError, type);
       }
       
       throw hookError;
@@ -80,5 +81,38 @@ export class HookManager {
   public shouldRetry(status: StatusCode): boolean {
     const hook = this.hooks[status];
     return !!hook && !!hook.shouldRetry;
+  }
+
+  /**
+   * Determine the type of error from a hook handler
+   */
+  private determineErrorType(error: any): HookErrorType {
+    const errorString = String(error?.message || error || '').toLowerCase();
+    
+    if (
+      errorString.includes('refresh token') || 
+      errorString.includes('invalid_grant') || 
+      errorString.includes('incorrect') ||
+      errorString.includes('invalid token') ||
+      errorString.includes('auth') ||
+      error?.status === 401 ||
+      error?.status === 403
+    ) {
+      return 'INVALID_CREDENTIALS';
+    }
+    
+    if (
+      errorString.includes('network') || 
+      errorString.includes('fetch') || 
+      errorString.includes('timeout') ||
+      errorString.includes('abort') ||
+      error?.code === 'ECONNREFUSED' ||
+      error?.code === 'ETIMEDOUT' ||
+      error?.code === 'ENOTFOUND'
+    ) {
+      return 'NETWORK_ERROR';
+    }
+
+    return 'HANDLER_ERROR';
   }
 } 

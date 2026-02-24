@@ -28,7 +28,7 @@ describe('HookManager', () => {
     await expect(hookManager.processHook('acc1', 401, { response: {} }))
       .rejects.toThrow('First failure');
 
-    expect(onHandlerError).toHaveBeenCalledWith('acc1', expect.any(Error));
+    expect(onHandlerError).toHaveBeenCalledWith('acc1', expect.any(Error), 'HANDLER_ERROR');
     
     // Second attempt - should succeed if promise was cleared
     const result = await hookManager.processHook('acc1', 401, { response: {} });
@@ -50,7 +50,41 @@ describe('HookManager', () => {
     await expect(hookManager.processHook('acc1', 500, { response: {} }))
       .rejects.toThrow('Hook failed');
 
-    expect(onHandlerError).toHaveBeenCalledWith('acc1', expect.any(Error));
+    expect(onHandlerError).toHaveBeenCalledWith('acc1', expect.any(Error), 'HANDLER_ERROR');
+  });
+
+  it('detects INVALID_CREDENTIALS when "incorrect" or "refresh token" is in the error message', async () => {
+    const onHandlerError = jest.fn().mockResolvedValue(undefined);
+    const hook: HookSettings = {
+      shouldRetry: true,
+      useRetryDelay: false,
+      handler: async () => { throw new Error('Refresh token is incorrect'); },
+      onHandlerError,
+    };
+
+    hookManager.setHooks({ 401: hook });
+
+    await expect(hookManager.processHook('acc1', 401, { response: {} }))
+      .rejects.toThrow('Refresh token is incorrect');
+
+    expect(onHandlerError).toHaveBeenCalledWith('acc1', expect.any(Error), 'INVALID_CREDENTIALS');
+  });
+
+  it('detects NETWORK_ERROR when network issues occur', async () => {
+    const onHandlerError = jest.fn().mockResolvedValue(undefined);
+    const hook: HookSettings = {
+      shouldRetry: true,
+      useRetryDelay: false,
+      handler: async () => { throw new Error('Fetch failed due to network timeout'); },
+      onHandlerError,
+    };
+
+    hookManager.setHooks({ 500: hook });
+
+    await expect(hookManager.processHook('acc1', 500, { response: {} }))
+      .rejects.toThrow('Fetch failed due to network timeout');
+
+    expect(onHandlerError).toHaveBeenCalledWith('acc1', expect.any(Error), 'NETWORK_ERROR');
   });
 
   it('supports concurrent calls by returning the same promise', async () => {

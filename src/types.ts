@@ -82,7 +82,7 @@ interface HookSettings {
   /**
    * Called when the handler function throws an error
    */
-  onHandlerError?: (accountId: string, error: any) => Promise<void>;
+  onHandlerError?: (accountId: string, error: any, type: HookErrorType) => Promise<void>;
   
   /**
    * Custom strategy for calculating delay between retries
@@ -94,6 +94,8 @@ interface HookSettings {
    */
   maxDelay?: number;
 }
+
+type HookErrorType = 'INVALID_CREDENTIALS' | 'HANDLER_ERROR' | 'NETWORK_ERROR' | 'UNKNOWN';
 
 type StatusCode = string | number;
 
@@ -137,4 +139,5 @@ export type {
   ApiKeyAuthProviderOptions,
   BasicAuthProviderOptions,
   TokenService,
+  HookErrorType,
 };
