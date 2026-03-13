@@ -25,6 +25,7 @@ export class HttpClient {
       useAuth = true,
       files,
       abortSignal,
+      onStream,
     } = apiParams;
     
     // Build URL and request body
@@ -71,13 +72,14 @@ export class HttpClient {
       useAuth,
       headers,
       abortSignal,
+      onStream,
     });
 
     // Make the request
     try {
-      console.log(`🔄 Making API call to ${url}`);
+      console.log(`🔄 Making API call to ${url}${onStream ? ' (streaming)' : ''}`);
       const response = await fetch(url, fetchOptions);
-      return await this.handleResponse(response);
+      return await this.handleResponse(response, onStream);
     } catch (error: any) {
       throw error;
     }
@@ -123,6 +125,7 @@ export class HttpClient {
     useAuth,
     headers,
     abortSignal,
+    onStream,
   }: {
     method: string;
     body: any;
@@ -133,6 +136,7 @@ export class HttpClient {
     useAuth: boolean;
     headers?: Record<string, string>;
     abortSignal?: AbortSignal;
+    onStream?: (chunk: string) => void;
   }): RequestInit {
     const allowedMethods = ['POST', 'PUT', 'PATCH'];
     
@@ -144,6 +148,10 @@ export class HttpClient {
           Authorization: `Bearer ${forcedAccessToken || authToken.access_token}` 
         }),
         ...(!formData && { 'content-type': contentType }),
+        // If onStream is provided, we can optionally hint that we want an event stream,
+        // but it's best to leave this to the user to define in headers if needed.
+        // We'll add it by default to help with standard SSE APIs.
+        ...(onStream && { 'Accept': 'text/event-stream' }),
         ...(headers || {}),
       },
       body: body && allowedMethods.includes(method) 
@@ -155,7 +163,11 @@ export class HttpClient {
   /**
    * Handle API response
    */
-  private async handleResponse(response: Response): Promise<any> {
+  private async handleResponse(response: Response, onStream?: (chunk: string) => void): Promise<any> {
+    if (onStream && response.ok && response.body) {
+      return this.handleStreamResponse(response, onStream);
+    }
+
     let data = null;
     try {
       data = await response.json();
@@ -170,4 +182,27 @@ export class HttpClient {
     
     return data;
   }
-} 
+
+  /**
+   * Handle generic streaming response
+   * This yields raw decoded string chunks directly to the caller.
+   */
+  private async handleStreamResponse(response: Response, onStream: (chunk: string) => void): Promise<any> {
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder("utf-8");
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      const chunk = decoder.decode(value, { stream: true });
+      if (chunk) {
+        onStream(chunk);
+      }
+    }
+
+    // Since this is a raw stream, we don't return a parsed JSON object.
+    // The caller is responsible for maintaining state if they need a final return value.
+    return null;
+  }
+}

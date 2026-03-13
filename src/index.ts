@@ -150,7 +150,7 @@ class ApiService {
   /**
    * Make an API call with all features (caching, retry, hooks)
    */
-  public async call(apiCallParams: Omit<ApiCallParams, 'accountId'> & { accountId?: string; abortSignal?: AbortSignal }): Promise<any> {
+  public async call(apiCallParams: Omit<ApiCallParams, 'accountId'> & { accountId?: string; abortSignal?: AbortSignal; onStream?: (chunk: string) => void }): Promise<any> {
     // Use 'default' as fallback if accountId is not provided
     // and use default baseUrl if not provided
     const params: ApiCallParams = {
@@ -173,15 +173,17 @@ class ApiService {
 
     console.log('🔄 API call', this.provider, params.accountId, params.method, params.route);
     
-    // Check cache first
-    const cachedData = this.cacheManager.getFromCache(params);
+    // Check cache first (bypass if streaming)
+    const cachedData = !params.onStream ? this.cacheManager.getFromCache(params) : null;
     if (cachedData) return cachedData;
 
     // Make the API call with retry capability
     const result = await this.makeRequestWithRetry(params);
     
-    // Cache the result
-    this.cacheManager.saveToCache(params, result);
+    // Cache the result (don't cache if streaming)
+    if (!params.onStream) {
+      this.cacheManager.saveToCache(params, result);
+    }
     
     return result;
   }
@@ -190,7 +192,7 @@ class ApiService {
    * Legacy method for backward compatibility
    * @deprecated Use call() instead
    */
-  public async makeApiCall(apiCallParams: Omit<ApiCallParams, 'accountId'> & { accountId?: string; abortSignal?: AbortSignal }): Promise<any> {
+  public async makeApiCall(apiCallParams: Omit<ApiCallParams, 'accountId'> & { accountId?: string; abortSignal?: AbortSignal; onStream?: (chunk: string) => void }): Promise<any> {
     return this.call(apiCallParams);
   }
 

@@ -44,6 +44,7 @@ interface ApiCallParams {
   cacheTime?: number;
   files?: File[];
   abortSignal?: AbortSignal;
+  onStream?: (chunk: string) => void;
 }
 
 interface HookSettings {
