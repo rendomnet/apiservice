@@ -87,6 +87,26 @@ describe('HookManager', () => {
     expect(onHandlerError).toHaveBeenCalledWith('acc1', expect.any(Error), 'NETWORK_ERROR');
   });
 
+  it('prioritizes NETWORK_ERROR over INVALID_CREDENTIALS if both patterns match', async () => {
+    const onHandlerError = jest.fn().mockResolvedValue(undefined);
+    const hook: HookSettings = {
+      shouldRetry: true,
+      useRetryDelay: false,
+      handler: async () => { 
+        // Message contains both 'network' (NETWORK_ERROR) and 'auth' (INVALID_CREDENTIALS)
+        throw new Error('Network error during auth refresh'); 
+      },
+      onHandlerError,
+    };
+
+    hookManager.setHooks({ 401: hook });
+
+    await expect(hookManager.processHook('acc1', 401, { response: {} }))
+      .rejects.toThrow('Network error during auth refresh');
+
+    expect(onHandlerError).toHaveBeenCalledWith('acc1', expect.any(Error), 'NETWORK_ERROR');
+  });
+
   it('supports concurrent calls by returning the same promise', async () => {
     let resolveHook: (value: any) => void;
     const hookPromise = new Promise((resolve) => {

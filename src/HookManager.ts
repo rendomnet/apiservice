@@ -87,30 +87,46 @@ export class HookManager {
    * Determine the type of error from a hook handler
    */
   private determineErrorType(error: any): HookErrorType {
-    const errorString = String(error?.message || error || '').toLowerCase();
-    
+    // 1. Check for explicit network codes/errors first
     if (
-      errorString.includes('refresh token') || 
-      errorString.includes('invalid_grant') || 
-      errorString.includes('incorrect') ||
-      errorString.includes('invalid token') ||
-      errorString.includes('auth') ||
-      error?.status === 401 ||
-      error?.status === 403
+      error?.code === 'ECONNREFUSED' || 
+      error?.code === 'ETIMEDOUT' || 
+      error?.code === 'ENOTFOUND' ||
+      error?.name === 'AbortError'
     ) {
+      return 'NETWORK_ERROR';
+    }
+
+    // 2. Check for explicit authentication status codes
+    if (error?.status === 401 || error?.status === 403) {
       return 'INVALID_CREDENTIALS';
     }
+
+    // 3. Check for standard OAuth/API error fields
+    const errorData = error?.data || {};
+    const errorCode = errorData.error || errorData.code || '';
+    if (errorCode === 'invalid_grant' || errorCode === 'invalid_token' || errorCode === 'invalid_client') {
+      return 'INVALID_CREDENTIALS';
+    }
+
+    // 4. Fallback to string matching as a safety net
+    const errorString = String(error?.message || error || '').toLowerCase();
     
     if (
       errorString.includes('network') || 
       errorString.includes('fetch') || 
-      errorString.includes('timeout') ||
-      errorString.includes('abort') ||
-      error?.code === 'ECONNREFUSED' ||
-      error?.code === 'ETIMEDOUT' ||
-      error?.code === 'ENOTFOUND'
+      errorString.includes('timeout')
     ) {
       return 'NETWORK_ERROR';
+    }
+
+    if (
+      errorString.includes('refresh token') || 
+      errorString.includes('invalid_grant') || 
+      errorString.includes('incorrect') ||
+      errorString.includes('invalid token')
+    ) {
+      return 'INVALID_CREDENTIALS';
     }
 
     return 'HANDLER_ERROR';
