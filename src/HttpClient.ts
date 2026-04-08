@@ -3,10 +3,14 @@ import { ApiCallParams, Token } from './types';
 import { FetchError } from './FetchError';
 import { deserializeForm } from './form';
 
+type FetchLike = typeof fetch;
+
 /**
  * Handles HTTP requests to external APIs
  */
 export class HttpClient {
+  constructor(protected readonly fetchImpl: FetchLike = fetch) {}
+
   /**
    * Make an HTTP request
    */
@@ -78,7 +82,7 @@ export class HttpClient {
     // Make the request
     try {
       console.log(`🔄 Making API call to ${url}${onStream ? ' (streaming)' : ''}`);
-      const response = await fetch(url, fetchOptions);
+      const response = await this.fetchImpl(url, fetchOptions);
       return await this.handleResponse(response, onStream);
     } catch (error: any) {
       throw error;
@@ -88,7 +92,7 @@ export class HttpClient {
   /**
    * Build URL with query parameters
    */
-  private buildUrl(base: string | undefined, route?: string, queryParams?: any): string {
+  protected buildUrl(base: string | undefined, route?: string, queryParams?: any): string {
     const baseUrl = base || '';
     let url = `${baseUrl}${route || ''}`;
     if (queryParams && Object.keys(queryParams).length > 0) {
@@ -100,7 +104,7 @@ export class HttpClient {
   /**
    * Prepare form data for file uploads
    */
-  private prepareFormData(files?: File[]): FormData | null {
+  protected prepareFormData(files?: File[]): FormData | null {
     if (!files) return null;
     
     const formData = deserializeForm(files);
@@ -115,7 +119,7 @@ export class HttpClient {
   /**
    * Build fetch options for request
    */
-  private buildFetchOptions({
+  protected buildFetchOptions({
     method,
     body,
     formData,
@@ -163,7 +167,7 @@ export class HttpClient {
   /**
    * Handle API response
    */
-  private async handleResponse(response: Response, onStream?: (chunk: string) => void): Promise<any> {
+  protected async handleResponse(response: Response, onStream?: (chunk: string) => void): Promise<any> {
     if (onStream && response.ok && response.body) {
       return this.handleStreamResponse(response, onStream);
     }
@@ -187,7 +191,7 @@ export class HttpClient {
    * Handle generic streaming response
    * This yields raw decoded string chunks directly to the caller.
    */
-  private async handleStreamResponse(response: Response, onStream: (chunk: string) => void): Promise<any> {
+  protected async handleStreamResponse(response: Response, onStream: (chunk: string) => void): Promise<any> {
     const reader = response.body!.getReader();
     const decoder = new TextDecoder("utf-8");
 
