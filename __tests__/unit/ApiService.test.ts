@@ -9,6 +9,11 @@ const mockHttpClient = {
 const mockCacheManager = {
   getFromCache: jest.fn(),
   saveToCache: jest.fn(),
+  getRequestKey: jest.fn((params) => JSON.stringify({
+    accountId: params.accountId,
+    method: params.method,
+    route: params.route,
+  })),
   setCacheTime: jest.fn(),
   clearCache: jest.fn(),
 };
@@ -43,6 +48,7 @@ function setupApiServiceWithProvider(authProvider: any) {
 describe('ApiService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockCacheManager.getFromCache.mockReturnValue(undefined);
   });
 
   it('calls API with TokenAuthProvider', async () => {
@@ -181,4 +187,132 @@ describe('ApiService', () => {
     // Verify tokenService.refresh was never called
     expect(tokenService.refresh).not.toHaveBeenCalled();
   });
-}); 
+
+  it('shares one in-flight GET request with concurrent callers', async () => {
+    let resolveRequest!: (value: any) => void;
+    const pendingRequest = new Promise((resolve) => {
+      resolveRequest = resolve;
+    });
+    const httpClient = { makeRequest: jest.fn().mockReturnValue(pendingRequest) };
+    const provider = new BasicAuthProvider({ username: 'user', password: 'pass' });
+    const api = new ApiService();
+    api['httpClient'] = httpClient as any;
+    api.setup({ provider: 'test', authProvider: provider, cacheTime: 0 });
+
+    const calls = Array.from({ length: 10 }, () =>
+      api.call({ method: 'GET', route: '/shared' }),
+    );
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(httpClient.makeRequest).toHaveBeenCalledTimes(1);
+    resolveRequest({ ok: true });
+
+    await expect(Promise.all(calls)).resolves.toEqual(
+      Array.from({ length: 10 }, () => ({ ok: true })),
+    );
+  });
+
+  it('does not deduplicate mutations', async () => {
+    const httpClient = { makeRequest: jest.fn().mockResolvedValue({ ok: true }) };
+    const provider = new BasicAuthProvider({ username: 'user', password: 'pass' });
+    const api = new ApiService();
+    api['httpClient'] = httpClient as any;
+    api.setup({ provider: 'test', authProvider: provider, cacheTime: 0 });
+
+    await Promise.all([
+      api.call({ method: 'POST', route: '/items', body: { title: 'one' } }),
+      api.call({ method: 'POST', route: '/items', body: { title: 'one' } }),
+    ]);
+
+    expect(httpClient.makeRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps authenticated cache entries separate by auth cache key', async () => {
+    let authCacheKey = 'user-one';
+    const authProvider = {
+      getAuthCacheKey: jest.fn(async () => authCacheKey),
+      getAuthHeaders: jest.fn(async () => ({ Authorization: `Bearer ${authCacheKey}` })),
+    };
+    const httpClient = {
+      makeRequest: jest.fn(async (params) => ({ authorization: params.headers.Authorization })),
+    };
+    const api = new ApiService();
+    api['httpClient'] = httpClient as any;
+    api.setup({ provider: 'test', authProvider, cacheTime: 30_000 });
+
+    await expect(api.call({ method: 'GET', route: '/profile' }))
+      .resolves.toEqual({ authorization: 'Bearer user-one' });
+
+    authCacheKey = 'user-two';
+
+    await expect(api.call({ method: 'GET', route: '/profile' }))
+      .resolves.toEqual({ authorization: 'Bearer user-two' });
+    expect(httpClient.makeRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('releases a failed in-flight request so a later GET can retry', async () => {
+    const httpClient = {
+      makeRequest: jest.fn()
+        .mockRejectedValueOnce(new Error('network failed'))
+        .mockResolvedValueOnce({ ok: true }),
+    };
+    const provider = new BasicAuthProvider({ username: 'user', password: 'pass' });
+    const api = new ApiService();
+    api['httpClient'] = httpClient as any;
+    api.setup({ provider: 'test', authProvider: provider, cacheTime: 0 });
+
+    await expect(api.call({ method: 'GET', route: '/retryable' }))
+      .rejects.toThrow('network failed');
+    await expect(api.call({ method: 'GET', route: '/retryable' }))
+      .resolves.toEqual({ ok: true });
+
+    expect(httpClient.makeRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes credentials once for concurrent 401 responses on different GETs', async () => {
+    let accessToken = 'stale';
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const authProvider = {
+      getAuthHeaders: jest.fn(async () => ({ Authorization: `Bearer ${accessToken}` })),
+      refreshAuth: jest.fn(async () => {
+        await refreshGate;
+        accessToken = 'fresh';
+      }),
+    };
+    const attemptedRoutes = new Set<string>();
+    const httpClient = {
+      makeRequest: jest.fn(async (params) => {
+        if (!attemptedRoutes.has(params.route)) {
+          attemptedRoutes.add(params.route);
+          throw { status: 401, response: { status: 401 } };
+        }
+        return { route: params.route, authorization: params.headers.Authorization };
+      }),
+    };
+    const api = new ApiService();
+    api['httpClient'] = httpClient as any;
+    api.setup({ provider: 'test', authProvider, cacheTime: 0 });
+
+    const requests = [
+      api.call({ method: 'GET', route: '/one' }),
+      api.call({ method: 'GET', route: '/two' }),
+    ];
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(authProvider.refreshAuth).toHaveBeenCalledTimes(1);
+    releaseRefresh();
+
+    const results = await Promise.all(requests);
+    expect(results).toEqual([
+      { route: '/one', authorization: 'Bearer fresh' },
+      { route: '/two', authorization: 'Bearer fresh' },
+    ]);
+    expect(authProvider.refreshAuth).toHaveBeenCalledTimes(1);
+    expect(httpClient.makeRequest).toHaveBeenCalledTimes(4);
+  });
+});

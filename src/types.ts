@@ -28,20 +28,37 @@ interface DelayStrategy {
   calculate: (attempt: number, response?: any) => number;
 }
 
+interface ApiServiceLogger {
+  debug?(message: string, ...args: unknown[]): void;
+  warn?(message: string, ...args: unknown[]): void;
+  error?(message: string, ...args: unknown[]): void;
+}
+
+type QueryParams =
+  | URLSearchParams
+  | Record<string, unknown>;
+
 interface ApiCallParams {
   accountId: string;
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   route: string;
   base?: string;
   body?: object;
   data?: object;
   headers?: Record<string, string>;
-  queryParams?: URLSearchParams;
+  queryParams?: QueryParams;
   accessToken?: string;
   useAuth?: boolean;
   noContentType?: boolean;
   contentType?: string;
   cacheTime?: number;
+  /** Internal cache/deduplication scope for authenticated requests. */
+  authCacheKey?: string;
+  /**
+   * Share an in-flight idempotent request with concurrent callers.
+   * Defaults to true for GET and HEAD requests without streaming or cancellation.
+   */
+  dedupe?: boolean;
   files?: File[];
   abortSignal?: AbortSignal;
   onStream?: (chunk: string) => void;
@@ -106,9 +123,25 @@ interface AuthProvider {
    */
   getAuthHeaders(accountId?: string): Promise<Record<string, string>>;
   /**
-   * Optional: refresh credentials if supported (for OAuth, etc.)
+   * Identifies the authenticated principal for cache and request deduplication.
+   * Providers serving more than one user should implement this method.
+   */
+  getAuthCacheKey?(accountId?: string): Promise<string | undefined>;
+  /**
+   * Refresh credentials for an account. The promise must resolve only after
+   * getAuthHeaders() can return the refreshed credentials.
+   */
+  refreshAuth?(accountId?: string, context?: AuthRefreshContext): Promise<void>;
+  /**
+   * Legacy token refresh contract. Prefer refreshAuth().
+   * @deprecated Implement refreshAuth() instead.
    */
   refresh?(refreshToken: string, accountId?: string): Promise<any>;
+}
+
+interface AuthRefreshContext {
+  error?: unknown;
+  response?: unknown;
 }
 
 interface ApiKeyAuthProviderOptions {
@@ -131,12 +164,15 @@ type TokenService = {
 export type {
   OAuthToken,
   DelayStrategy,
+  ApiServiceLogger,
+  QueryParams,
   Token,
   AccountData,
   ApiCallParams,
   HookSettings,
   StatusCode,
   AuthProvider,
+  AuthRefreshContext,
   ApiKeyAuthProviderOptions,
   BasicAuthProviderOptions,
   TokenService,

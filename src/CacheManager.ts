@@ -10,7 +10,7 @@ export class CacheManager {
   /**
    * Get data from cache if available and not expired
    */
-  public getFromCache(apiCallParams: ApiCallParams): any {
+  public getFromCache(apiCallParams: ApiCallParams): any | undefined {
     const requestKey = this.getRequestKey(apiCallParams);
     const currentCacheTime = apiCallParams.cacheTime ?? this.cacheTime;
     const cached = this.cache.get(requestKey);
@@ -19,7 +19,7 @@ export class CacheManager {
       return cached.data;
     }
     
-    return null;
+    return undefined;
   }
 
   /**
@@ -36,15 +36,36 @@ export class CacheManager {
   /**
    * Generate a unique key for caching based on request parameters
    */
-  private getRequestKey(apiCallParams: ApiCallParams): string {
-    const { accountId, method, route, base, queryParams, body, data } = apiCallParams;
-    return JSON.stringify({
+  public getRequestKey(apiCallParams: ApiCallParams): string {
+    const {
       accountId,
       method,
       route,
       base,
       queryParams,
-      body: body || data,
+      body,
+      data,
+      headers,
+      contentType,
+      useAuth,
+      authCacheKey,
+    } = apiCallParams;
+
+    const normalizedQueryParams = queryParams instanceof URLSearchParams
+      ? queryParams.toString()
+      : queryParams;
+
+    return JSON.stringify({
+      accountId,
+      method: method.toUpperCase(),
+      route,
+      base,
+      queryParams: normalizedQueryParams,
+      body: body ?? data,
+      headers,
+      contentType,
+      useAuth: useAuth !== false,
+      authCacheKey,
     });
   }
 
@@ -61,4 +82,4 @@ export class CacheManager {
   public clearCache(): void {
     this.cache.clear();
   }
-} 
+}

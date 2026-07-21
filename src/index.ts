@@ -4,7 +4,8 @@ import {
   HookSettings,
   StatusCode,
   Token,
-  OAuthToken
+  OAuthToken,
+  ApiServiceLogger
 } from './types';
 import { ApiKeyAuthProvider } from './ApiKeyAuthProvider';
 import {
@@ -14,6 +15,23 @@ import {
   HttpClient,
   AccountManager
 } from './components';
+
+function toUrlSearchParams(queryParams?: URLSearchParams | Record<string, unknown>): URLSearchParams {
+  if (!queryParams) {
+    return new URLSearchParams();
+  }
+
+  if (queryParams instanceof URLSearchParams) {
+    return new URLSearchParams(queryParams);
+  }
+
+  const urlParams = new URLSearchParams();
+  Object.entries(queryParams).forEach(([key, value]) => {
+    if (value === null || value === undefined) return;
+    urlParams.set(key, String(value));
+  });
+  return urlParams;
+}
 
 /**
  * ApiService - Core API service for making authenticated API calls
@@ -30,6 +48,8 @@ class ApiService {
   private hookManager: HookManager;
   protected httpClient: HttpClient;
   private accountManager: AccountManager;
+  private inFlightRequests = new Map<string, Promise<any>>();
+  private logger?: ApiServiceLogger;
   
   // Default max attempts for API calls
   private maxAttempts = 10;
@@ -56,6 +76,7 @@ class ApiService {
     cacheTime,
     baseUrl = '',
     httpClient,
+    logger,
   }: {
     provider: string;
     authProvider: AuthProvider;
@@ -63,14 +84,18 @@ class ApiService {
     cacheTime: number;
     baseUrl?: string;
     httpClient?: HttpClient;
+    logger?: ApiServiceLogger;
   }) {
     this.provider = provider;
     this.authProvider = authProvider;
     this.baseUrl = baseUrl;
+    this.logger = logger;
     
     if (httpClient) {
       this.httpClient = httpClient;
     }
+    this.httpClient.setLogger?.(logger);
+    this.hookManager.setLogger?.(logger);
     
     // Create a copy of hooks to avoid modifying the input
     const finalHooks: Record<StatusCode, HookSettings> = {};
@@ -78,7 +103,10 @@ class ApiService {
     // Apply default 401 handler if:
     // 1. No 401 hook is explicitly defined (or is explicitly null)
     // 2. AuthProvider has a refresh method
-    if (hooks[401] === undefined && typeof this.authProvider.refresh === 'function') {
+    if (
+      hooks[401] === undefined &&
+      (typeof this.authProvider.refreshAuth === 'function' || typeof this.authProvider.refresh === 'function')
+    ) {
       finalHooks[401] = this.createDefaultAuthRefreshHandler();
     }
     
@@ -106,29 +134,32 @@ class ApiService {
   private createDefaultAuthRefreshHandler(): HookSettings {
     return {
       shouldRetry: true,
-      useRetryDelay: true,
+      useRetryDelay: false,
       preventConcurrentCalls: true,
       maxRetries: 1,
-      handler: async (accountId) => {
+      handler: async (accountId, response) => {
         try {
-          console.log(`🔄 Using default auth refresh handler for ${accountId}`);
+          this.logger?.debug?.(`Refreshing authentication for ${accountId}`);
+          if (this.authProvider.refreshAuth) {
+            await this.authProvider.refreshAuth(accountId, { response });
+            return {};
+          }
           if (!this.authProvider.refresh) {
             throw new Error('No refresh method available on auth provider');
           }
-          // You may want to store refresh token in account data or pass it in another way
-          // For now, assume refresh token is managed internally by the provider
-          await this.authProvider.refresh(accountId);
+          // Preserve the documented legacy signature while providers migrate to refreshAuth().
+          await this.authProvider.refresh('', accountId);
           return {};
         } catch (error) {
-          console.warn(`Auth refresh failed for ${accountId}:`, error);
+          this.logger?.warn?.(`Auth refresh failed for ${accountId}`, error);
           throw error;
         }
       },
       onMaxRetriesExceeded: async (accountId, error) => {
-        console.warn(`Authentication failed after refresh attempt for ${accountId}:`, error);
+        this.logger?.warn?.(`Authentication failed after refresh attempt for ${accountId}`, error);
       },
       onHandlerError: async (accountId, error, type) => {
-        console.error(`Default auth refresh handler encountered an error (${type}) for ${accountId}:`, error);
+        this.logger?.error?.(`Auth refresh handler failed (${type}) for ${accountId}`, error);
       }
     };
   }
@@ -159,6 +190,10 @@ class ApiService {
       base: apiCallParams.base || this.baseUrl,
     };
 
+    if (params.useAuth !== false && this.authProvider.getAuthCacheKey) {
+      params.authCacheKey = await this.authProvider.getAuthCacheKey(params.accountId);
+    }
+
     // If using ApiKeyAuthProvider with queryParamName, add API key to queryParams
     if (
       this.authProvider instanceof ApiKeyAuthProvider &&
@@ -166,26 +201,56 @@ class ApiService {
     ) {
       const queryParamName = (this.authProvider as any).queryParamName;
       const apiKey = (this.authProvider as any).apiKey;
-      const urlParams = params.queryParams ? new URLSearchParams(params.queryParams) : new URLSearchParams();
+      const urlParams = toUrlSearchParams(params.queryParams);
       urlParams.set(queryParamName, apiKey);
       params.queryParams = urlParams;
     }
 
-    console.log('🔄 API call', this.provider, params.accountId, params.method, params.route);
+    this.logger?.debug?.('API call', this.provider, params.accountId, params.method, params.route);
     
-    // Check cache first (bypass if streaming)
-    const cachedData = !params.onStream ? this.cacheManager.getFromCache(params) : null;
-    if (cachedData) return cachedData;
+    const method = params.method.toUpperCase();
+    const isIdempotentRead = method === 'GET' || method === 'HEAD';
+    const canCache = isIdempotentRead && !params.onStream;
 
-    // Make the API call with retry capability
-    const result = await this.makeRequestWithRetry(params);
-    
-    // Cache the result (don't cache if streaming)
-    if (!params.onStream) {
-      this.cacheManager.saveToCache(params, result);
+    if (canCache) {
+      const cachedData = this.cacheManager.getFromCache(params);
+      if (cachedData !== undefined) return cachedData;
     }
-    
-    return result;
+
+    const execute = async () => {
+      const result = await this.makeRequestWithRetry(params);
+      if (canCache) {
+        this.cacheManager.saveToCache(params, result);
+      }
+      return result;
+    };
+
+    const shouldDedupe =
+      isIdempotentRead &&
+      params.dedupe !== false &&
+      !params.onStream &&
+      !params.abortSignal;
+
+    if (!shouldDedupe) {
+      return execute();
+    }
+
+    const requestKey = this.cacheManager.getRequestKey(params);
+    const existingRequest = this.inFlightRequests.get(requestKey);
+    if (existingRequest) {
+      return existingRequest;
+    }
+
+    const requestPromise = execute();
+    this.inFlightRequests.set(requestKey, requestPromise);
+
+    try {
+      return await requestPromise;
+    } finally {
+      if (this.inFlightRequests.get(requestKey) === requestPromise) {
+        this.inFlightRequests.delete(requestKey);
+      }
+    }
   }
 
   /**
@@ -211,7 +276,7 @@ class ApiService {
     ) {
       const queryParamName = (this.authProvider as any).queryParamName;
       const apiKey = (this.authProvider as any).apiKey;
-      const urlParams = currentParams.queryParams ? new URLSearchParams(currentParams.queryParams) : new URLSearchParams();
+      const urlParams = toUrlSearchParams(currentParams.queryParams);
       urlParams.set(queryParamName, apiKey);
       currentParams.queryParams = urlParams;
     }

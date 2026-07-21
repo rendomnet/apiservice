@@ -1,15 +1,60 @@
-import qs from 'qs';
-import { ApiCallParams, Token } from './types';
+import { ApiCallParams, ApiServiceLogger, Token } from './types';
 import { FetchError } from './FetchError';
 import { deserializeForm } from './form';
 
 type FetchLike = typeof fetch;
 
+function appendQueryParam(searchParams: URLSearchParams, key: string, value: unknown): void {
+  if (value === null || value === undefined) return;
+
+  if (Array.isArray(value)) {
+    value.forEach((item) => appendQueryParam(searchParams, `${key}[]`, item));
+    return;
+  }
+
+  if (value instanceof Date) {
+    searchParams.append(key, value.toISOString());
+    return;
+  }
+
+  if (typeof value === 'object') {
+    Object.entries(value as Record<string, unknown>).forEach(([nestedKey, nestedValue]) => {
+      appendQueryParam(searchParams, `${key}[${nestedKey}]`, nestedValue);
+    });
+    return;
+  }
+
+  searchParams.append(key, String(value));
+}
+
+function buildQueryString(queryParams?: URLSearchParams | Record<string, unknown>): string {
+  if (!queryParams) return '';
+
+  if (queryParams instanceof URLSearchParams) {
+    return new URLSearchParams(queryParams).toString();
+  }
+
+  const searchParams = new URLSearchParams();
+  Object.entries(queryParams).forEach(([key, value]) => {
+    appendQueryParam(searchParams, key, value);
+  });
+
+  return searchParams.toString();
+}
+
 /**
  * Handles HTTP requests to external APIs
  */
 export class HttpClient {
-  constructor(protected readonly fetchImpl: FetchLike = fetch) {}
+  private logger?: ApiServiceLogger;
+
+  constructor(protected readonly fetchImpl: FetchLike = fetch, logger?: ApiServiceLogger) {
+    this.logger = logger;
+  }
+
+  public setLogger(logger?: ApiServiceLogger): void {
+    this.logger = logger;
+  }
 
   /**
    * Make an HTTP request
@@ -81,7 +126,7 @@ export class HttpClient {
 
     // Make the request
     try {
-      console.log(`🔄 Making API call to ${url}${onStream ? ' (streaming)' : ''}`);
+      this.logger?.debug?.(`Making API call to ${url}${onStream ? ' (streaming)' : ''}`);
       const response = await this.fetchImpl(url, fetchOptions);
       return await this.handleResponse(response, onStream);
     } catch (error: any) {
@@ -95,8 +140,9 @@ export class HttpClient {
   protected buildUrl(base: string | undefined, route?: string, queryParams?: any): string {
     const baseUrl = base || '';
     let url = `${baseUrl}${route || ''}`;
-    if (queryParams && Object.keys(queryParams).length > 0) {
-      url += `?${qs.stringify(queryParams)}`;
+    const queryString = buildQueryString(queryParams);
+    if (queryString) {
+      url += `?${queryString}`;
     }
     return url;
   }
@@ -108,11 +154,6 @@ export class HttpClient {
     if (!files) return null;
     
     const formData = deserializeForm(files);
-    // Use a workaround for TypeScript FormData entries() issue
-    const entries = formData as any;
-    for (let [key, value] of entries.entries()) {
-      console.log(`formdata ${key}:`, value);
-    }
     return formData;
   }
 
@@ -175,7 +216,7 @@ export class HttpClient {
     let data = null;
     try {
       data = await response.json();
-      console.log('🔄 Response data:', data);
+      this.logger?.debug?.('Response received', data);
     } catch (error) {
       // Response wasn't JSON, continue with null data
     }

@@ -4,6 +4,7 @@ A robust TypeScript API service framework for making authenticated API calls wit
 
 - ✅ Multiple authentication strategies (token, API key, basic auth, custom)
 - ✅ Request caching with configurable time periods
+- ✅ In-flight deduplication for concurrent GET and HEAD requests
 - ✅ Advanced retry mechanisms with exponential backoff
 - ✅ Status code-specific hooks for handling errors
 - ✅ Account state tracking
@@ -60,7 +61,8 @@ api.setup({
     // or use the default token refresh handler for 401 errors (if supported)
   },
   cacheTime: 30000, // 30 seconds
-  baseUrl: 'https://api.example.com' // Set default base URL
+  baseUrl: 'https://api.example.com', // Set default base URL
+  logger: process.env.NODE_ENV === 'development' ? console : undefined
 });
 
 // Make API calls with specific account ID and use default baseUrl
@@ -86,6 +88,22 @@ const defaultResult = await api.call({
   useAuth: true
 });
 ```
+
+### In-flight request deduplication
+
+Concurrent GET and HEAD calls with the same request key share one network request by default. Streaming requests, requests with an `AbortSignal`, and mutations are never deduplicated automatically.
+
+```typescript
+const [first, second] = await Promise.all([
+  api.call({ method: 'GET', route: '/users/me' }),
+  api.call({ method: 'GET', route: '/users/me' }),
+]);
+
+// Opt out for a specific idempotent request.
+await api.call({ method: 'GET', route: '/users/me', dedupe: false });
+```
+
+Transport logging is disabled by default. Pass a logger with optional `debug`, `warn`, and `error` methods to `setup()` when diagnostics are needed. Response bodies are only passed to the configured debug logger.
 
 ## Authentication Providers
 
@@ -141,6 +159,9 @@ You can implement your own provider by implementing the `AuthProvider` interface
 ```typescript
 interface AuthProvider {
   getAuthHeaders(accountId?: string): Promise<Record<string, string>>;
+  getAuthCacheKey?(accountId?: string): Promise<string | undefined>;
+  refreshAuth?(accountId?: string, context?: AuthRefreshContext): Promise<void>;
+  /** @deprecated Implement refreshAuth() instead. */
   refresh?(refreshToken: string, accountId?: string): Promise<any>;
 }
 ```
@@ -150,13 +171,15 @@ interface AuthProvider {
 If your provider supports token refresh (like `TokenAuthProvider`), ApiService includes a built-in handler for 401 (Unauthorized) errors that automatically refreshes tokens. This feature:
 
 1. Detects 401 errors from the API
-2. Calls the provider's `refresh` method
+2. Calls the provider's `refreshAuth` method once for concurrent failures
 3. Retries the original API request with the new token
 
 To use this feature:
 
-- Use a provider that implements `refresh` (like `TokenAuthProvider`)
+- Use a provider that implements `refreshAuth` (like `TokenAuthProvider`)
 - Don't specify a custom 401 hook (the default will be used automatically)
+
+`refreshAuth` must resolve only after `getAuthHeaders` can return the refreshed credentials. Custom providers serving multiple signed-in principals should also implement `getAuthCacheKey` so cached and in-flight responses cannot cross user sessions. The legacy `refresh(refreshToken, accountId)` contract remains available as a migration fallback.
 
 If you prefer to handle token refresh yourself, you can either:
 
@@ -234,6 +257,9 @@ The abort functionality works with all features of ApiService:
 ```typescript
 interface AuthProvider {
   getAuthHeaders(accountId?: string): Promise<Record<string, string>>;
+  getAuthCacheKey?(accountId?: string): Promise<string | undefined>;
+  refreshAuth?(accountId?: string, context?: AuthRefreshContext): Promise<void>;
+  /** @deprecated Implement refreshAuth() instead. */
   refresh?(refreshToken: string, accountId?: string): Promise<any>;
 }
 ```

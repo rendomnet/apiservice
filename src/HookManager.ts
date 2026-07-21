@@ -1,11 +1,16 @@
-import { HookSettings, StatusCode, HookErrorType } from './types';
+import { ApiServiceLogger, HookSettings, StatusCode, HookErrorType } from './types';
 
 /**
  * Manages hooks for different status codes and their processing
  */
 export class HookManager {
   private hooks: Record<StatusCode, HookSettings> = {};
-  private hookPromises: Record<string, Promise<object>> = {};
+  private hookPromises: Record<string, Promise<Record<string, any>>> = {};
+  private logger?: ApiServiceLogger;
+
+  public setLogger(logger?: ApiServiceLogger): void {
+    this.logger = logger;
+  }
 
   /**
    * Set hooks for different status codes
@@ -37,16 +42,21 @@ export class HookManager {
     try {
       // Handle waiting for existing hook call if needed
       if (hook.preventConcurrentCalls) {
-        if (!this.hookPromises[hookKey]) {
-          this.hookPromises[hookKey] = (async () => {
-            return await hook.handler(accountId, error.response) || {};
-          })();
+        const existingPromise = this.hookPromises[hookKey];
+        if (existingPromise) {
+          return await existingPromise;
         }
-        
+
+        const hookPromise = Promise.resolve(hook.handler(accountId, error.response))
+          .then((result) => result || {});
+        this.hookPromises[hookKey] = hookPromise;
+
         try {
-          return await this.hookPromises[hookKey];
+          return await hookPromise;
         } finally {
-          delete this.hookPromises[hookKey];
+          if (this.hookPromises[hookKey] === hookPromise) {
+            delete this.hookPromises[hookKey];
+          }
         }
       } 
       
@@ -54,7 +64,7 @@ export class HookManager {
       return await hook.handler(accountId, error.response) || {};
     } 
     catch (hookError) {
-      console.error(`Hook handler failed for status ${status}:`, hookError);
+      this.logger?.error?.(`Hook handler failed for status ${status}`, hookError);
       
       if (hook.onHandlerError) {
         const type = this.determineErrorType(hookError);
@@ -131,4 +141,4 @@ export class HookManager {
 
     return 'HANDLER_ERROR';
   }
-} 
+}

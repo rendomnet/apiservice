@@ -16,7 +16,10 @@ export class TokenAuthProvider implements AuthProvider {
     if (!token?.access_token) return {};
     return { Authorization: `Bearer ${token.access_token}` };
   }
-  public async refresh(accountId: string): Promise<void> {
+  async getAuthCacheKey(accountId = 'default'): Promise<string> {
+    return accountId;
+  }
+  public async refreshAuth(accountId = 'default'): Promise<void> {
     if (!this.tokenService.refresh) {
       throw new Error('Refresh not supported');
     }
@@ -26,5 +29,10 @@ export class TokenAuthProvider implements AuthProvider {
     }
     const newTokens = await this.tokenService.refresh(token.refresh_token, accountId);
     await this.tokenService.set(newTokens, accountId);
+  }
+
+  /** @deprecated Use refreshAuth(). */
+  public async refresh(accountId: string): Promise<void> {
+    return this.refreshAuth(accountId);
   }
 }
