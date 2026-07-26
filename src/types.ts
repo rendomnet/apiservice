@@ -38,9 +38,11 @@ type QueryParams =
   | URLSearchParams
   | Record<string, unknown>;
 
+type HttpMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
 interface ApiCallParams {
   accountId: string;
-  method: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  method: HttpMethod;
   route: string;
   base?: string;
   body?: object;
@@ -166,6 +168,7 @@ export type {
   DelayStrategy,
   ApiServiceLogger,
   QueryParams,
+  HttpMethod,
   Token,
   AccountData,
   ApiCallParams,

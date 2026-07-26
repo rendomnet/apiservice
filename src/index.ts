@@ -5,7 +5,8 @@ import {
   StatusCode,
   Token,
   OAuthToken,
-  ApiServiceLogger
+  ApiServiceLogger,
+  HttpMethod,
 } from './types';
 import { ApiKeyAuthProvider } from './ApiKeyAuthProvider';
 import {
@@ -31,6 +32,21 @@ function toUrlSearchParams(queryParams?: URLSearchParams | Record<string, unknow
     urlParams.set(key, String(value));
   });
   return urlParams;
+}
+
+const HTTP_METHODS = new Set<HttpMethod>(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
+
+function normalizeHttpMethod(method: unknown): HttpMethod {
+  if (typeof method !== 'string' || method.trim() === '') {
+    throw new TypeError('[ApiService] HTTP method is required');
+  }
+
+  const normalizedMethod = method.toUpperCase() as HttpMethod;
+  if (!HTTP_METHODS.has(normalizedMethod)) {
+    throw new TypeError(`[ApiService] Unsupported HTTP method: ${method}`);
+  }
+
+  return normalizedMethod;
 }
 
 /**
@@ -188,6 +204,7 @@ class ApiService {
       ...apiCallParams,
       accountId: apiCallParams.accountId || 'default',
       base: apiCallParams.base || this.baseUrl,
+      method: normalizeHttpMethod(apiCallParams.method),
     };
 
     if (params.useAuth !== false && this.authProvider.getAuthCacheKey) {
@@ -208,7 +225,7 @@ class ApiService {
 
     this.logger?.debug?.('API call', this.provider, params.accountId, params.method, params.route);
     
-    const method = params.method.toUpperCase();
+    const method = params.method;
     const isIdempotentRead = method === 'GET' || method === 'HEAD';
     const canCache = isIdempotentRead && !params.onStream;
 

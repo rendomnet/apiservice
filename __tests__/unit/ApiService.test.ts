@@ -51,6 +51,37 @@ describe('ApiService', () => {
     mockCacheManager.getFromCache.mockReturnValue(undefined);
   });
 
+  it('fails with a descriptive error when method is missing at runtime', async () => {
+    const provider = new BasicAuthProvider({ username: 'user', password: 'pass' });
+    const api = setupApiServiceWithProvider(provider);
+
+    await expect(api.call({ route: '/missing-method' } as any))
+      .rejects.toThrow('[ApiService] HTTP method is required');
+    expect(mockHttpClient.makeRequest).not.toHaveBeenCalled();
+  });
+
+  it('fails with a descriptive error when method is unsupported', async () => {
+    const provider = new BasicAuthProvider({ username: 'user', password: 'pass' });
+    const api = setupApiServiceWithProvider(provider);
+
+    await expect(api.call({ method: 'FETCH', route: '/unsupported-method' } as any))
+      .rejects.toThrow('[ApiService] Unsupported HTTP method: FETCH');
+    expect(mockHttpClient.makeRequest).not.toHaveBeenCalled();
+  });
+
+  it('normalizes runtime method casing before dispatching the request', async () => {
+    const provider = new BasicAuthProvider({ username: 'user', password: 'pass' });
+    mockHttpClient.makeRequest.mockResolvedValue({ ok: true });
+    const api = setupApiServiceWithProvider(provider);
+
+    await api.call({ method: 'get', route: '/normalized-method' } as any);
+
+    expect(mockHttpClient.makeRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ method: 'GET' }),
+      {},
+    );
+  });
+
   it('calls API with TokenAuthProvider', async () => {
     const tokenService = {
       get: jest.fn().mockResolvedValue({ access_token: 'tok', refresh_token: 'r', accountId: 'id', provider: 'p' }),
