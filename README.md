@@ -11,6 +11,7 @@ A robust TypeScript API service framework for making authenticated API calls wit
 - ✅ File upload support
 - ✅ Support for multiple accounts or a single default account
 - ✅ Automatic token refresh for 401 errors (if supported by provider)
+- ✅ Reusable multi-provider account runtime with app-owned UI event handling
 
 ## Installation
 
@@ -88,6 +89,57 @@ const defaultResult = await api.call({
   useAuth: true
 });
 ```
+
+## Reusable provider accounts
+
+Apps that share a connected-account model can create one provider-neutral
+runtime and inject it into dedicated clients:
+
+```typescript
+import {
+  GoogleApi,
+  MicrosoftApi,
+  ProviderApiRuntime,
+} from '@rendomnet/apiservice';
+
+const shared = new ProviderApiRuntime({
+  account: {
+    get: ({ accountId }) => accountStore.get(accountId),
+    update: ({ accountId }, patch) => accountStore.update(accountId, patch),
+    refresh: ({ provider, accountId }, account) =>
+      oauthBackend.refresh(provider, accountId, account.refresh_token),
+  },
+  httpClient,
+  openLink: ({ url }) => openUrl(url),
+  onEvent: (event) => {
+    // Stable code + ProviderApiError. The app decides whether to show UI.
+    if (event.code === 'REAUTHORIZATION_REQUIRED') {
+      showReconnectToast(event.provider);
+    }
+  },
+});
+
+const googleApi = new GoogleApi({ shared, cacheTime: 0 });
+const microsoftApi = new MicrosoftApi({ shared, cacheTime: 0 });
+
+await googleApi.call({
+  accountId: 'google-account-id',
+  base: 'https://www.googleapis.com/calendar/v3/',
+  route: 'users/me/calendarList',
+  method: 'GET',
+});
+```
+
+The clients are intentionally domain-neutral: callers supply the base URL and
+route for tasks, calendars, mail, or any other provider API. The runtime owns
+account lookup, refresh coordination, persistence, and normalized terminal
+events; the app owns storage, OAuth refresh calls, links, navigation, and
+visual notifications.
+
+`SharedApiService` is available as an alias of `ProviderApiRuntime`.
+
+See [Provider Account System](docs/provider-account-system.md) for invariants,
+event codes, migration guidance, and instructions for adding providers.
 
 ### In-flight request deduplication
 
