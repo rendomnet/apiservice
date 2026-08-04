@@ -253,6 +253,45 @@ describe('HttpClient', () => {
       const url = buildUrl('https://api.example.com', '/users');
       expect(url).toBe('https://api.example.com/users');
     });
+
+    it('should build URL when neither side provides a slash', () => {
+      const buildUrl = (httpClient as any).buildUrl.bind(httpClient);
+
+      const url = buildUrl('https://api.example.com/v2', 'tasks/state');
+      expect(url).toBe('https://api.example.com/v2/tasks/state');
+    });
+
+    it('should avoid duplicate slashes at the join boundary', () => {
+      const buildUrl = (httpClient as any).buildUrl.bind(httpClient);
+
+      const url = buildUrl('https://api.example.com/v2/', '/tasks/state');
+      expect(url).toBe('https://api.example.com/v2/tasks/state');
+    });
+
+    it('should append query parameters to a route that already has a query and fragment', () => {
+      const buildUrl = (httpClient as any).buildUrl.bind(httpClient);
+
+      const url = buildUrl(
+        'https://api.example.com',
+        '/users?active=true#details',
+        { page: 2 },
+      );
+      expect(url).toBe('https://api.example.com/users?active=true&page=2#details');
+    });
+
+    it('should reject an absolute route when a base URL is configured', () => {
+      const buildUrl = (httpClient as any).buildUrl.bind(httpClient);
+
+      expect(() => buildUrl('https://api.example.com', 'https://other.example.com/users'))
+        .toThrow('route must be relative when base is provided');
+    });
+
+    it('should allow an absolute route when no base URL is configured', () => {
+      const buildUrl = (httpClient as any).buildUrl.bind(httpClient);
+
+      const url = buildUrl(undefined, 'https://other.example.com/users');
+      expect(url).toBe('https://other.example.com/users');
+    });
     
     it('should handle undefined base', () => {
       const buildUrl = (httpClient as any).buildUrl.bind(httpClient);

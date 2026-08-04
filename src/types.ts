@@ -43,6 +43,7 @@ type HttpMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 interface ApiCallParams {
   accountId: string;
   method: HttpMethod;
+  /** Path relative to `base`. Set `base` explicitly when targeting another origin. */
   route: string;
   base?: string;
   body?: object;

@@ -139,10 +139,22 @@ export class HttpClient {
    */
   protected buildUrl(base: string | undefined, route?: string, queryParams?: any): string {
     const baseUrl = base || '';
-    let url = `${baseUrl}${route || ''}`;
+    const routePath = route || '';
+    if (baseUrl && /^https?:\/\//i.test(routePath)) {
+      throw new TypeError('[HttpClient] route must be relative when base is provided; set base explicitly for another origin');
+    }
+    let url = baseUrl && routePath
+      ? `${baseUrl.replace(/\/+$/, '')}/${routePath.replace(/^\/+/, '')}`
+      : baseUrl || routePath;
     const queryString = buildQueryString(queryParams);
     if (queryString) {
-      url += `?${queryString}`;
+      const fragmentIndex = url.indexOf('#');
+      const urlWithoutFragment = fragmentIndex === -1 ? url : url.slice(0, fragmentIndex);
+      const fragment = fragmentIndex === -1 ? '' : url.slice(fragmentIndex);
+      const separator = urlWithoutFragment.includes('?')
+        ? (/[?&]$/.test(urlWithoutFragment) ? '' : '&')
+        : '?';
+      url = `${urlWithoutFragment}${separator}${queryString}${fragment}`;
     }
     return url;
   }
