@@ -71,6 +71,6 @@
     "yalc": "1.0.0-pre.53"
   },
   "publishConfig": {
-    "access": "public"
+    "registry": "https://npm.pkg.github.com"
   }
 }
