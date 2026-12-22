@@ -29,4 +29,10 @@ describe('FetchError', () => {
     const error = new FetchError(response, data);
     expect(error.message).toBe('Not Found');
   });
+
+  it('should name the HTTP status when neither data nor statusText has a message', () => {
+    const response = { status: 429, statusText: '' } as Response;
+    const error = new FetchError(response, null);
+    expect(error.message).toBe('Request failed with HTTP 429');
+  });
 });

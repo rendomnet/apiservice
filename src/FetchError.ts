@@ -7,7 +7,9 @@ export class FetchError extends Error {
 
   constructor(response: Response, data: any = {}, code: string = 'FETCH_ERROR') {
     super();
-    const defaultMessage = 'An unspecified error occurred';
+    // Neither the body nor the status line says what went wrong (HTTP/2 has no
+    // status text): name the status so the failure can still be diagnosed.
+    const defaultMessage = `Request failed with HTTP ${response.status}`;
 
     const getMessage = (data: any, locations: string[]): string | null =>
       locations
